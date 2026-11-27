@@ -1,0 +1,740 @@
+diff --git a/configs/data/polish_ms.yaml b/configs/data/polish_ms.yaml
+new file mode 100644
+index 0000000..570b5a0
+--- /dev/null
++++ b/configs/data/polish_ms.yaml
+@@ -0,0 +1,20 @@
++defaults:
++  - ljspeech
++  - _self_
++
++name: polish_ms
++train_filelist_path: ${oc.env:DATA}/matcha_train.txt
++valid_filelist_path: ${oc.env:DATA}/matcha_val.txt
++batch_size: 32
++num_workers: 8
++cleaners: [polish_cleaners]
++# oc.env zwraca string -> oc.decode robi int (inaczej `n_spks > 1` wywala TypeError)
++n_spks: ${oc.decode:${oc.env:N_SPKS}}
++seed: 1234
++add_blank: true
++load_durations: false
++# nadpisywane z CLI przez train_matcha.sh (data.data_statistics.mel_mean=... mel_std=...),
++# policzone przez matcha.utils.generate_data_statistics i zapisane w $DATA/mel_stats.json
++data_statistics:
++  mel_mean: 0.0
++  mel_std: 1.0
+diff --git a/configs/experiment/polish_ms.yaml b/configs/experiment/polish_ms.yaml
+new file mode 100644
+index 0000000..5f6a53c
+--- /dev/null
++++ b/configs/experiment/polish_ms.yaml
+@@ -0,0 +1,39 @@
++# @package _global_
++defaults:
++  - override /data: polish_ms.yaml
++
++tags: ["polish", "multispeaker"]
++run_name: polish_ms
++
++# TextMelDataModule nie ma test_dataloader -> trainer.test() by się wywalił po fit
++test: false
++
++trainer:
++  max_epochs: -1
++  max_steps: 60000
++  precision: 16-mixed
++  gradient_clip_val: 5.0
++  accumulate_grad_batches: 2
++  check_val_every_n_epoch: 1
++
++model:
++  n_spks: ${data.n_spks}
++  spk_emb_dim: 64
++  # n_vocab nadpisuje train_matcha.sh z len(symbols) po patchu (179)
++  optimizer:
++    lr: 1e-4
++  # zwiększ z 256 -> 512 kanałów jeśli masz >100 h danych i chcesz max jakości (2x wolniejsza inferencja)
++  decoder:
++    channels: [256, 256]
++    dropout: 0.05
++    attention_head_dim: 64
++    n_blocks: 1
++    num_mid_blocks: 2
++    num_heads: 2
++    act_fn: snakebeta
++
++callbacks:
++  model_checkpoint:
++    every_n_epochs: 5
++    save_top_k: -1
++    save_last: true
+diff --git a/matcha/data/text_mel_datamodule.py b/matcha/data/text_mel_datamodule.py
+index 48f8266..90c7fe5 100644
+--- a/matcha/data/text_mel_datamodule.py
++++ b/matcha/data/text_mel_datamodule.py
+@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
+ import numpy as np
+ import torch
+ import torchaudio as ta
++import soundfile as _sf
+ from lightning import LightningDataModule
+ from torch.utils.data.dataloader import DataLoader
+ 
+@@ -95,6 +96,8 @@ class TextMelDataModule(LightningDataModule):
+             dataset=self.trainset,
+             batch_size=self.hparams.batch_size,
+             num_workers=self.hparams.num_workers,
++            multiprocessing_context=("spawn" if self.hparams.num_workers > 0 else None),  # tts-pl
++            persistent_workers=self.hparams.num_workers > 0,  # tts-pl
+             pin_memory=self.hparams.pin_memory,
+             shuffle=True,
+             collate_fn=TextMelBatchCollate(self.hparams.n_spks),
+@@ -105,6 +108,8 @@ class TextMelDataModule(LightningDataModule):
+             dataset=self.validset,
+             batch_size=self.hparams.batch_size,
+             num_workers=self.hparams.num_workers,
++            multiprocessing_context=("spawn" if self.hparams.num_workers > 0 else None),  # tts-pl
++            persistent_workers=self.hparams.num_workers > 0,  # tts-pl
+             pin_memory=self.hparams.pin_memory,
+             shuffle=False,
+             collate_fn=TextMelBatchCollate(self.hparams.n_spks),
+@@ -168,16 +173,18 @@ class TextMelDataset(torch.utils.data.Dataset):
+                 int(filepath_and_text[1]),
+                 filepath_and_text[2],
+             )
++            style = int(filepath_and_text[3]) if len(filepath_and_text) > 3 and filepath_and_text[3].strip().isdigit() else None
+         else:
+             filepath, text = filepath_and_text[0], filepath_and_text[1]
+             spk = None
++            style = None
+ 
+         text, cleaned_text = self.get_text(text, add_blank=self.add_blank)
+         mel = self.get_mel(filepath)
+ 
+         durations = self.get_durations(filepath, text) if self.load_durations else None
+ 
+-        return {"x": text, "y": mel, "spk": spk, "filepath": filepath, "x_text": cleaned_text, "durations": durations}
++        return {"x": text, "y": mel, "spk": spk, "style": style, "filepath": filepath, "x_text": cleaned_text, "durations": durations}
+ 
+     def get_durations(self, filepath, text):
+         filepath = Path(filepath)
+@@ -197,7 +204,8 @@ class TextMelDataset(torch.utils.data.Dataset):
+         return durs
+ 
+     def get_mel(self, filepath):
+-        audio, sr = ta.load(filepath)
++        _a, sr = _sf.read(filepath, dtype="float32", always_2d=True)  # tts-pl: zamiast ta.load (torchcodec)
++        audio = torch.from_numpy(_a.T.copy())
+         assert sr == self.sample_rate
+         mel = mel_spectrogram(
+             audio,
+@@ -244,7 +252,7 @@ class TextMelBatchCollate:
+         durations = torch.zeros((B, x_max_length), dtype=torch.long)
+ 
+         y_lengths, x_lengths = [], []
+-        spks = []
++        spks, styles = [], []
+         filepaths, x_texts = [], []
+         for i, item in enumerate(batch):
+             y_, x_ = item["y"], item["x"]
+@@ -253,6 +261,7 @@ class TextMelBatchCollate:
+             y[i, :, : y_.shape[-1]] = y_
+             x[i, : x_.shape[-1]] = x_
+             spks.append(item["spk"])
++            styles.append(item.get("style"))
+             filepaths.append(item["filepath"])
+             x_texts.append(item["x_text"])
+             if item["durations"] is not None:
+@@ -261,6 +270,7 @@ class TextMelBatchCollate:
+         y_lengths = torch.tensor(y_lengths, dtype=torch.long)
+         x_lengths = torch.tensor(x_lengths, dtype=torch.long)
+         spks = torch.tensor(spks, dtype=torch.long) if self.n_spks > 1 else None
++        styles = torch.tensor(styles, dtype=torch.long) if all(s is not None for s in styles) else None
+ 
+         return {
+             "x": x,
+@@ -268,6 +278,7 @@ class TextMelBatchCollate:
+             "y": y,
+             "y_lengths": y_lengths,
+             "spks": spks,
++            "styles": styles,
+             "filepaths": filepaths,
+             "x_texts": x_texts,
+             "durations": durations if not torch.eq(durations, 0).all() else None,
+diff --git a/matcha/models/baselightningmodule.py b/matcha/models/baselightningmodule.py
+index f8abe7b..b660841 100644
+--- a/matcha/models/baselightningmodule.py
++++ b/matcha/models/baselightningmodule.py
+@@ -66,6 +66,7 @@ class BaseLightningClass(LightningModule, ABC):
+             spks=spks,
+             out_size=self.out_size,
+             durations=batch["durations"],
++            styles=batch.get("styles"),
+         )
+         return {
+             "dur_loss": dur_loss,
+@@ -184,7 +185,8 @@ class BaseLightningClass(LightningModule, ABC):
+                 x = one_batch["x"][i].unsqueeze(0).to(self.device)
+                 x_lengths = one_batch["x_lengths"][i].unsqueeze(0).to(self.device)
+                 spks = one_batch["spks"][i].unsqueeze(0).to(self.device) if one_batch["spks"] is not None else None
+-                output = self.synthesise(x[:, :x_lengths], x_lengths, n_timesteps=10, spks=spks)
++                styles = one_batch["styles"][i].unsqueeze(0).to(self.device) if one_batch.get("styles") is not None else None
++                output = self.synthesise(x[:, :x_lengths], x_lengths, n_timesteps=10, spks=spks, styles=styles)
+                 y_enc, y_dec = output["encoder_outputs"], output["decoder_outputs"]
+                 attn = output["attn"]
+                 self.logger.experiment.add_image(
+@@ -207,4 +209,6 @@ class BaseLightningClass(LightningModule, ABC):
+                 )
+ 
+     def on_before_optimizer_step(self, optimizer):
++        if self.global_step % 50:  # tts-pl: grad_norm co 50 kroków (0.19 s/krok na GB10)
++            return
+         self.log_dict({f"grad_norm/{k}": v for k, v in grad_norm(self, norm_type=2).items()})
+diff --git a/matcha/models/components/duration_predictors.py b/matcha/models/components/duration_predictors.py
+new file mode 100644
+index 0000000..f1be05e
+--- /dev/null
++++ b/matcha/models/components/duration_predictors.py
+@@ -0,0 +1,130 @@
++"""Flow-matching (OT-CFM) stochastic duration predictor.
++
++Adapted from the author's `stoc_dur` branch (shivammehta25/Matcha-TTS, matcha/models/components/duration_predictors.py),
++as described in Mehta et al., "Should you use a probabilistic duration model in TTS? Probably! Especially for spontaneous
++speech", Interspeech 2024: the deterministic DP architecture (conv-relu-LN-dropout ×2 + 1×1 projection) gets the noisy
++log-duration and a time-step embedding as extra inputs and learns the OT-CFM vector field (sigma_min 1e-4) from Gaussian
++noise to MAS log durations (no dequantisation). Paper synthesis: 10 Euler steps, noise temperature 0.667, exp() and
++round to the nearest integer.
++
++tts-pl changes vs the author's code:
++  * `sample()` takes n_timesteps / temperature / generator explicitly (the branch defaulted to 500 steps, T=1),
++  * the time embedding is broadcast per batch item for both scalar and batched t,
++  * a standalone container (`load_sdp` / `save_sdp`) so the SDP can be trained and shipped separately from an existing
++    Matcha checkpoint (encoder, decoder and vocoder untouched).
++"""
++
++import torch
++import torch.nn as nn
++import torch.nn.functional as F
++
++from matcha.models.components.decoder import SinusoidalPosEmb, TimestepEmbedding
++from matcha.models.components.text_encoder import LayerNorm
++
++
++class DurationPredictorNetworkWithTimeStep(nn.Module):
++    """Same layout as Matcha's DurationPredictor, plus the noisy duration channel and a time embedding."""
++
++    def __init__(self, in_channels, filter_channels, kernel_size, p_dropout):
++        super().__init__()
++        self.time_embeddings = SinusoidalPosEmb(filter_channels)
++        self.time_mlp = TimestepEmbedding(in_channels=filter_channels, time_embed_dim=filter_channels, act_fn="silu")
++
++        self.drop = nn.Dropout(p_dropout)
++        self.conv_1 = nn.Conv1d(in_channels, filter_channels, kernel_size, padding=kernel_size // 2)
++        self.norm_1 = LayerNorm(filter_channels)
++        self.conv_2 = nn.Conv1d(filter_channels, filter_channels, kernel_size, padding=kernel_size // 2)
++        self.norm_2 = LayerNorm(filter_channels)
++        self.proj = nn.Conv1d(filter_channels, 1, 1)
++
++    def forward(self, x, x_mask, enc_outputs, t):
++        # t: scalar or (b,) -> (b or 1, filter_channels, 1)
++        t = self.time_mlp(self.time_embeddings(t.reshape(-1))).unsqueeze(-1)
++        x = torch.cat([x, enc_outputs], dim=1)
++
++        x = self.conv_1(x * x_mask)
++        x = torch.relu(x)
++        x = x + t
++        x = self.norm_1(x)
++        x = self.drop(x)
++        x = self.conv_2(x * x_mask)
++        x = torch.relu(x)
++        x = x + t
++        x = self.norm_2(x)
++        x = self.drop(x)
++        x = self.proj(x * x_mask)
++        return x * x_mask
++
++
++class FlowMatchingDurationPredictor(nn.Module):
++    """OT-CFM over log durations, conditioned on the (detached) text-encoder hidden states."""
++
++    def __init__(self, in_channels, filter_channels=256, kernel_size=3, p_dropout=0.1, sigma_min=1e-4, n_steps=10, temperature=0.667, length_factor=1.0):
++        super().__init__()
++        self.config = dict(
++            in_channels=in_channels,
++            filter_channels=filter_channels,
++            kernel_size=kernel_size,
++            p_dropout=p_dropout,
++            sigma_min=sigma_min,
++            n_steps=n_steps,
++            temperature=temperature,
++            length_factor=length_factor,
++        )
++        self.estimator = DurationPredictorNetworkWithTimeStep(1 + in_channels, filter_channels, kernel_size, p_dropout)
++        self.sigma_min = sigma_min
++        self.n_steps = n_steps
++        self.temperature = temperature
++        # tempo match to the deterministic path: ceil() there adds ~0.5 frame/token, so the same length_scale gives
++        # ~1.26x longer speech; stochastic durations are multiplied by this factor (calibrated on validation data)
++        self.length_factor = length_factor
++
++    @torch.inference_mode()
++    def sample(self, enc_outputs, mask, n_timesteps=None, temperature=None, generator=None):
++        """Returns log durations (b, 1, t_text). `generator` (torch.Generator) makes the draw reproducible
++        without touching the global RNG (the acoustic decoder keeps its own noise)."""
++        n_timesteps = self.n_steps if n_timesteps is None else n_timesteps
++        temperature = self.temperature if temperature is None else temperature
++        b, _, t = enc_outputs.shape
++        z = torch.randn((b, 1, t), generator=generator, device=enc_outputs.device, dtype=enc_outputs.dtype)
++        x = z * temperature
++        t_span = torch.linspace(0, 1, n_timesteps + 1, device=enc_outputs.device, dtype=enc_outputs.dtype)
++        for step in range(1, len(t_span)):
++            t0, dt = t_span[step - 1], t_span[step] - t_span[step - 1]
++            x = x + dt * self.estimator(x, mask, enc_outputs, t0)
++        return x * mask
++
++    def compute_loss(self, logw_target, enc_outputs, mask):
++        """logw_target: (b, 1, t_text) MAS log durations; enc_outputs: (b, C, t_text) encoder hidden states."""
++        enc_outputs = enc_outputs.detach()  # the duration model never updates the encoder
++        b = enc_outputs.shape[0]
++        t = torch.rand([b, 1, 1], device=enc_outputs.device, dtype=enc_outputs.dtype)
++        z = torch.randn_like(logw_target)
++        y = (1 - (1 - self.sigma_min) * t) * z + t * logw_target
++        u = logw_target - (1 - self.sigma_min) * z
++        pred = self.estimator(y * mask, mask, enc_outputs, t.reshape(-1))
++        return F.mse_loss(pred, u * mask, reduction="sum") / torch.sum(mask)
++
++
++def durations_from_logw(logw, x_mask, length_scale=1.0, rounding="ceil"):
++    """Frames per token. Matcha's deterministic path uses ceil(exp(logw)); the paper's FM path rounds to the nearest
++    integer (MAS durations are >= 1, so the stochastic path is clamped to 1 frame)."""
++    w = torch.exp(logw) * x_mask
++    if rounding == "ceil":
++        w = torch.ceil(w)
++    elif rounding == "round":
++        w = torch.clamp_min(torch.round(w), 1.0) * x_mask
++    else:
++        raise ValueError(rounding)
++    return w * length_scale
++
++
++def save_sdp(sdp, path, **meta):
++    torch.save({"config": sdp.config, "state_dict": sdp.state_dict(), "meta": meta}, path)
++
++
++def load_sdp(path, map_location="cpu"):
++    ck = torch.load(path, map_location=map_location, weights_only=False)
++    sdp = FlowMatchingDurationPredictor(**ck["config"])
++    sdp.load_state_dict(ck["state_dict"])
++    return sdp.eval()
+diff --git a/matcha/models/components/text_encoder.py b/matcha/models/components/text_encoder.py
+index 66e7164..afcae1b 100644
+--- a/matcha/models/components/text_encoder.py
++++ b/matcha/models/components/text_encoder.py
+@@ -375,8 +375,9 @@ class TextEncoder(nn.Module):
+             duration_predictor_params.p_dropout,
+         )
+ 
+-    def forward(self, x, x_lengths, spks=None):
++    def forward(self, x, x_lengths, spks=None, return_hidden=False):
+         """Run forward pass to the transformer based encoder and duration predictor
++        (tts-pl: return_hidden=True also returns the detached encoder hidden states, the input of the duration models)
+ 
+         Args:
+             x (torch.Tensor): text input
+@@ -407,4 +408,6 @@ class TextEncoder(nn.Module):
+         x_dp = torch.detach(x)
+         logw = self.proj_w(x_dp, x_mask)
+ 
++        if return_hidden:
++            return mu, logw, x_mask, x_dp
+         return mu, logw, x_mask
+diff --git a/matcha/models/matcha_tts.py b/matcha/models/matcha_tts.py
+index 31d2557..966b7af 100644
+--- a/matcha/models/matcha_tts.py
++++ b/matcha/models/matcha_tts.py
+@@ -7,6 +7,7 @@ import torch
+ import matcha.utils.monotonic_align as monotonic_align  # pylint: disable=consider-using-from-import
+ from matcha import utils
+ from matcha.models.baselightningmodule import BaseLightningClass
++from matcha.models.components.duration_predictors import FlowMatchingDurationPredictor, durations_from_logw
+ from matcha.models.components.flow_matching import CFM
+ from matcha.models.components.text_encoder import TextEncoder
+ from matcha.utils.model import (
+@@ -36,6 +37,8 @@ class MatchaTTS(BaseLightningClass):  # 🍵
+         scheduler=None,
+         prior_loss=True,
+         use_precomputed_durations=False,
++        n_styles=0,
++        stochastic_duration=None,
+     ):
+         super().__init__()
+ 
+@@ -51,6 +54,10 @@ class MatchaTTS(BaseLightningClass):  # 🍵
+ 
+         if n_spks > 1:
+             self.spk_emb = torch.nn.Embedding(n_spks, spk_emb_dim)
++        self.n_styles = n_styles
++        if n_styles > 0:
++            self.style_emb = torch.nn.Embedding(n_styles, spk_emb_dim)
++            torch.nn.init.zeros_(self.style_emb.weight)  # start = brak wpływu stylu
+ 
+         self.encoder = TextEncoder(
+             encoder.encoder_type,
+@@ -70,10 +77,40 @@ class MatchaTTS(BaseLightningClass):  # 🍵
+             spk_emb_dim=spk_emb_dim,
+         )
+ 
++        # tts-pl: optional flow-matching duration predictor (Mehta et al. 2024), kept next to the deterministic
++        # encoder.proj_w so both stay available. Either trained jointly (`stochastic_duration` hparam, its loss is added
++        # to dur_loss) or trained separately on a frozen checkpoint and attached with attach_sdp().
++        self.sdp = None
++        if stochastic_duration:
++            dp_in = encoder.encoder_params.n_channels + (spk_emb_dim if n_spks > 1 else 0)
++            self.sdp = FlowMatchingDurationPredictor(dp_in, **dict(stochastic_duration))
++
+         self.update_data_statistics(data_statistics)
+ 
++    def attach_sdp(self, sdp):
++        """Attach a separately trained FlowMatchingDurationPredictor (see duration_predictors.load_sdp)."""
++        self.sdp = sdp.to(self.device).eval()
++        # so that a checkpoint saved with the SDP attached rebuilds it in load_from_checkpoint
++        self.hparams["stochastic_duration"] = {k: v for k, v in sdp.config.items() if k != "in_channels"}
++        return self
++
+     @torch.inference_mode()
+-    def synthesise(self, x, x_lengths, n_timesteps, temperature=1.0, spks=None, length_scale=1.0):
++    def synthesise(
++        self,
++        x,
++        x_lengths,
++        n_timesteps,
++        temperature=1.0,
++        spks=None,
++        length_scale=1.0,
++        styles=None,
++        duration_mode=None,
++        dur_temperature=None,
++        dur_steps=None,
++        dur_seed=None,
++        dur_rounding=None,
++        durations=None,
++    ):
+         """
+         Generates mel-spectrogram from text. Returns:
+             1. encoder outputs
+@@ -91,6 +128,13 @@ class MatchaTTS(BaseLightningClass):  # 🍵
+                 shape: (batch_size,)
+             length_scale (float, optional): controls speech pace.
+                 Increase value to slow down generated speech and vice versa.
++            duration_mode (str, optional): "deterministic" (encoder.proj_w) or "stochastic" (self.sdp).
++                Default: stochastic when an SDP is attached, deterministic otherwise.
++            dur_temperature / dur_steps (optional): SDP noise temperature and Euler steps (default: SDP config, 0.667 / 10).
++            dur_seed (int, optional): seed for the duration draw only (own torch.Generator; the decoder noise still
++                follows the global RNG).
++            dur_rounding (str, optional): "ceil" (Matcha default, deterministic) or "round" (paper, stochastic default).
++            durations (torch.Tensor, optional): forced frames per token (b, t_text), bypasses both predictors.
+ 
+         Returns:
+             dict: {
+@@ -114,12 +158,30 @@ class MatchaTTS(BaseLightningClass):  # 🍵
+         if self.n_spks > 1:
+             # Get speaker embedding
+             spks = self.spk_emb(spks.long())
++            if self.n_styles > 0 and styles is not None:
++                spks = spks + self.style_emb(styles.long())
+ 
+         # Get encoder_outputs `mu_x` and log-scaled token durations `logw`
+-        mu_x, logw, x_mask = self.encoder(x, x_lengths, spks)
++        mu_x, logw, x_mask, h_x = self.encoder(x, x_lengths, spks, return_hidden=True)
+ 
+-        w = torch.exp(logw) * x_mask
+-        w_ceil = torch.ceil(w) * length_scale
++        if duration_mode is None:
++            duration_mode = "stochastic" if self.sdp is not None else "deterministic"
++        if durations is not None:
++            w_ceil = durations.unsqueeze(1).to(x_mask) * x_mask * length_scale
++        else:
++            if duration_mode == "stochastic":
++                if self.sdp is None:
++                    raise ValueError("duration_mode='stochastic' but no SDP attached (attach_sdp)")
++                gen = None
++                if dur_seed is not None:
++                    gen = torch.Generator(device=x.device).manual_seed(int(dur_seed))
++                logw = self.sdp.sample(h_x, x_mask, n_timesteps=dur_steps, temperature=dur_temperature, generator=gen)
++            elif duration_mode != "deterministic":
++                raise ValueError(duration_mode)
++            rounding = dur_rounding or ("round" if duration_mode == "stochastic" else "ceil")
++            ls = length_scale * (self.sdp.length_factor if duration_mode == "stochastic" else 1.0)
++            w_ceil = durations_from_logw(logw, x_mask, ls, rounding)
++            length_scale = ls
+         y_lengths = torch.clamp_min(torch.sum(w_ceil, [1, 2]), 1).long()
+         y_max_length = y_lengths.max()
+         y_max_length_ = fix_len_compatibility(y_max_length)
+@@ -148,9 +210,11 @@ class MatchaTTS(BaseLightningClass):  # 🍵
+             "mel": denormalize(decoder_outputs, self.mel_mean, self.mel_std),
+             "mel_lengths": y_lengths,
+             "rtf": rtf,
++            "logw": logw,
++            "durations": (w_ceil / length_scale).squeeze(1),
+         }
+ 
+-    def forward(self, x, x_lengths, y, y_lengths, spks=None, out_size=None, cond=None, durations=None):
++    def forward(self, x, x_lengths, y, y_lengths, spks=None, out_size=None, cond=None, durations=None, styles=None):
+         """
+         Computes 3 losses:
+             1. duration loss: loss between predicted token durations and those extracted by Monotonic Alignment Search (MAS).
+@@ -174,9 +238,11 @@ class MatchaTTS(BaseLightningClass):  # 🍵
+         if self.n_spks > 1:
+             # Get speaker embedding
+             spks = self.spk_emb(spks)
++            if self.n_styles > 0 and styles is not None:
++                spks = spks + self.style_emb(styles)
+ 
+         # Get encoder_outputs `mu_x` and log-scaled token durations `logw`
+-        mu_x, logw, x_mask = self.encoder(x, x_lengths, spks)
++        mu_x, logw, x_mask, h_x = self.encoder(x, x_lengths, spks, return_hidden=True)
+         y_max_length = y.shape[-1]
+ 
+         y_mask = sequence_mask(y_lengths, y_max_length).unsqueeze(1).to(x_mask)
+@@ -201,6 +267,8 @@ class MatchaTTS(BaseLightningClass):  # 🍵
+         # refered to as prior loss in the paper
+         logw_ = torch.log(1e-8 + torch.sum(attn.unsqueeze(1), -1)) * x_mask
+         dur_loss = duration_loss(logw, logw_, x_lengths)
++        if self.sdp is not None and self.training:
++            dur_loss = dur_loss + self.sdp.compute_loss(logw_.detach(), h_x, x_mask)
+ 
+         # Cut a small segment of mel-spectrogram in order to increase batch size
+         #   - "Hack" taken from Grad-TTS, in case of Grad-TTS, we cannot train batch size 32 on a 24GB GPU without it
+diff --git a/matcha/text/cleaners.py b/matcha/text/cleaners.py
+index a9d5587..1b8fdc0 100644
+--- a/matcha/text/cleaners.py
++++ b/matcha/text/cleaners.py
+@@ -142,3 +142,153 @@ def ipa_simplifier(text):
+ #     phonemes = "".join(piper_phonemize.phonemize_espeak(text=text, voice="en-US")[0])
+ #     phonemes = collapse_whitespace(phonemes)
+ #     return phonemes
++
++
++# ---- Polish (appended by tts-pl/scripts/patch_matcha.py) ----
++"""
++Polski cleaner dla Matcha-TTS. scripts/patch_matcha.py dokleja go do matcha/text/cleaners.py.
++
++Wymaga: libespeak-ng (apt: libespeak-ng1 + espeak-ng-data; binarka espeak-ng NIE jest potrzebna),
++phonemizer (jest w deps Matcha). Jeśli phonemizer nie znajdzie biblioteki, ustaw
++PHONEMIZER_ESPEAK_LIBRARY=/usr/lib/aarch64-linux-gnu/libespeak-ng.so.1
++
++Wyjście: IPA z akcentami – ten sam format co english_cleaners2. Polskie samogłoski nosowe
++(ɔ̃, ɛ̃) używają COMBINING TILDE U+0303, którego nie ma w oryginalnym symbols.py –
++patch_matcha.py dokłada go do _letters_ipa (n_vocab 178 -> 179).
++"""
++import re
++from phonemizer.backend import EspeakBackend
++
++_pl_backend = EspeakBackend(
++    language="pl",
++    preserve_punctuation=True,
++    with_stress=True,
++    words_mismatch="ignore",
++    language_switch="remove-flags",
++)
++
++_PL_WORD = "0-9a-ząćęłńóśźż"
++
++
++def _abbr(k: str, v: str):
++    """Regex dla skrótu: musi stać na granicy słowa. 'r.'/'w.' tylko po liczbie/liczbie rzymskiej
++    (inaczej 'Piotr.' -> 'Piotroku')."""
++    if k in ("r.", "w."):
++        return re.compile(rf"(?<=[0-9ivx])\s?{re.escape(k)}"), f" {v}"
++    tail = "" if k.endswith(".") else rf"(?![{_PL_WORD}])"
++    return re.compile(rf"(?<![{_PL_WORD}]){re.escape(k)}{tail}"), v
++
++
++_PL_ABBREV = [
++    _abbr(k, v)
++    for k, v in [
++        ("np.", "na przykład"),
++        ("tzn.", "to znaczy"),
++        ("tj.", "to jest"),
++        ("itd.", "i tak dalej"),
++        ("itp.", "i tym podobne"),
++        ("m.in.", "między innymi"),
++        ("dr", "doktor"),
++        ("prof.", "profesor"),
++        ("inż.", "inżynier"),
++        ("mgr", "magister"),
++        ("ul.", "ulica"),
++        ("al.", "aleja"),
++        ("r.", "roku"),
++        ("w.", "wieku"),
++        ("godz.", "godzina"),
++        ("min.", "minut"),
++        ("św.", "święty"),
++        ("nr", "numer"),
++        ("tel.", "telefon"),
++        ("zł", "złotych"),
++    ]
++]
++
++
++def _expand_pl_abbreviations(text: str) -> str:
++    for rx, rep in _PL_ABBREV:
++        text = rx.sub(rep, text)
++    return text
++
++
++def _collapse_whitespace(text: str) -> str:
++    return re.sub(r"\s+", " ", text).strip()
++
++
++def _normalize_punct(text: str) -> str:
++    text = re.sub(r"\s*(?:—|–| - )\s*", ", ", text).replace("…", "...")
++    text = text.replace("„", "").replace("”", "").replace("“", "").replace('"', "").replace("«", "").replace("»", "")
++    return text
++
++
++def polish_cleaners(text: str) -> str:
++    """Tekst PL -> IPA (espeak-ng). Liczby zostaw espeakowi – czyta je poprawnie po polsku
++    w mianowniku; jeśli potrzebujesz odmiany, zamień je wcześniej w prepare_dataset."""
++    text = text.lower()
++    text = _normalize_punct(text)
++    text = _expand_pl_abbreviations(text)
++    phonemes = _pl_backend.phonemize([text], strip=True, njobs=1)[0]
++    return _collapse_whitespace(phonemes)
++
++
++# --- tts-pl: Polish text with English words (appended by patch_matcha.py after polish_cleaners) ---------------------
++# English words are marked in braces: "Dzięki za {feedback}, wrzucę to na {Slack}a." The braced part is phonemized by
++# espeak-ng en-us, the rest by the Polish pipeline above; a Polish ending glued to a brace ("{Slack}a") is joined to the
++# English phonemes without a space. All en-us phones are in the symbol table (checked: voxcpm/pilot_phonemes.py).
++_en_backend = EspeakBackend(
++    language="en-us",
++    preserve_punctuation=True,
++    with_stress=True,
++    words_mismatch="ignore",
++    language_switch="remove-flags",
++)
++_EN_SPAN = re.compile(r"\{([^{}]+)\}")
++
++
++def _pl_phon(text: str) -> str:
++    text = _expand_pl_abbreviations(_normalize_punct(text.lower()))
++    return _pl_backend.phonemize([text], strip=True, njobs=1)[0] if text.strip() else ""
++
++
++_VOICELESS = ("p", "t", "k", "f", "s", "ʃ", "θ", "h", "tʃ", "ˈp", "ˈt", "ˈk", "ˈf", "ˈs", "ˈʃ", "ˈθ", "ˈh", "ˌp", "ˌt", "ˌk", "ˌf", "ˌs", "ˌh")
++
++
++def _one_letter(w: str, next_ph: str) -> str:
++    voiceless = next_ph.startswith(_VOICELESS)
++    return {"w": "f" if voiceless else "v", "z": "s" if voiceless else "z", "i": "i", "a": "a", "o": "ɔ", "u": "u"}[w]
++
++
++def polish_mixed_cleaners(text: str) -> str:
++    """Polish IPA with English IPA for {braced} spans. Without braces identical to polish_cleaners."""
++    if "{" not in text:
++        return polish_cleaners(text)
++    out, pos = "", 0
++    for m in _EN_SPAN.finditer(text):
++        pl = text[pos:m.start()]
++        prep = ""
++        mm = re.search(r"(?:^|\s)([wzaiouWZAIOU])\s*$", pl)          # a one-letter word right before the English span: espeak
++        if mm:                                                 # would read it alone as a letter name ("w" -> "vɨ")
++            prep, pl = mm.group(1).lower(), pl[:mm.start(1)]
++        if pl.strip():
++            glue = not pl[0].isspace() and out != ""            # Polish ending right after the previous brace
++            ph = _pl_phon(pl)
++            if glue:                                             # the ending is unstressed: part of the English word
++                head, _, rest = ph.partition(" ")
++                ph = head.replace("ˈ", "").replace("ˌ", "") + (" " + rest if rest else "")
++            out += ("" if glue else " ") + ph
++        en = _en_backend.phonemize([m.group(1)], strip=True, njobs=1)[0]
++        if prep:                                                 # "w {weekend}": the preposition, voiced or not by the next sound
++            out += " " + _one_letter(prep, en)
++        glue = m.start() > 0 and not text[m.start() - 1].isspace() and out != ""
++        out += ("" if glue else " ") + en
++        pos = m.end()
++    tail = text[pos:]
++    if tail.strip():
++        glue = not tail[0].isspace()
++        ph = _pl_phon(tail)
++        if glue:
++            head, _, rest = ph.partition(" ")
++            ph = head.replace("ˈ", "").replace("ˌ", "") + (" " + rest if rest else "")
++        out += ("" if glue else " ") + ph
++    return _collapse_whitespace(out)
+diff --git a/matcha/text/symbols.py b/matcha/text/symbols.py
+index 7018df5..5db304f 100644
+--- a/matcha/text/symbols.py
++++ b/matcha/text/symbols.py
+@@ -10,6 +10,8 @@ _letters_ipa = (
+ )
+ 
+ 
++_letters_ipa += "\u0303"  # tts-pl: Polish nasal vowels (COMBINING TILDE)
++
+ # Export all symbols:
+ symbols = [_pad] + list(_punctuation) + list(_letters) + list(_letters_ipa)
+ 
+diff --git a/matcha/utils/monotonic_align/__init__.py b/matcha/utils/monotonic_align/__init__.py
+index eee6e0d..e9ab27e 100644
+--- a/matcha/utils/monotonic_align/__init__.py
++++ b/matcha/utils/monotonic_align/__init__.py
+@@ -3,12 +3,14 @@ import torch
+ 
+ from matcha.utils.monotonic_align.core import maximum_path_c
+ 
++# tts-pl: pinned-memory transfers v2 (sync copy_). Na GB10 (unified memory) `tensor.cpu()` na świeżo zaalokowanym bloku GPU
++# to migracja page-faultami: ~0.4 s na 66 MB ([32, 400, 1300] fp32), a kształty batchy zmieniają się co krok.
++# copy_() do bufora pinned ~1 ms. UWAGA: copy_(non_blocking=True)+synchronize() dawało segfault w kernelu cython
++# (piper venv, A/B test) – używamy kopii synchronicznej. Maska nie jest kopiowana w całości – długości liczone na GPU.
+ 
+-def maximum_path(value, mask):
+-    """Cython optimised version.
+-    value: [b, t_x, t_y]
+-    mask: [b, t_x, t_y]
+-    """
++
++def _maximum_path_reference(value, mask):
++    """Oryginalna implementacja Matcha (fallback na CPU / do testów)."""
+     value = value * mask
+     device = value.device
+     dtype = value.dtype
+@@ -20,3 +22,22 @@ def maximum_path(value, mask):
+     t_y_max = mask.sum(2)[:, 0].astype(np.int32)
+     maximum_path_c(path, value, t_x_max, t_y_max)
+     return torch.from_numpy(path).to(device=device, dtype=dtype)
++
++
++def maximum_path(value, mask):
++    """Cython optimised version.
++    value: [b, t_x, t_y]
++    mask: [b, t_x, t_y]
++    """
++    if value.device.type != "cuda":
++        return _maximum_path_reference(value, mask)
++    device = value.device
++    dtype = value.dtype
++    b, t_x, t_y = value.shape
++    v_cpu = torch.empty((b, t_x, t_y), dtype=torch.float32, pin_memory=True)
++    v_cpu.copy_((value * mask).to(torch.float32))
++    t_x_max = mask[:, :, 0].sum(1).to(torch.int32).cpu()  # == mask.sum(1)[:, 0]
++    t_y_max = mask[:, 0, :].sum(1).to(torch.int32).cpu()  # == mask.sum(2)[:, 0]
++    path_t = torch.zeros((b, t_x, t_y), dtype=torch.int32, pin_memory=True)
++    maximum_path_c(path_t.numpy(), v_cpu.numpy(), t_x_max.numpy(), t_y_max.numpy())
++    return path_t.to(device=device, non_blocking=True).to(dtype)
+diff --git a/matcha/utils/utils.py b/matcha/utils/utils.py
+index fc3a48e..ed572d8 100644
+--- a/matcha/utils/utils.py
++++ b/matcha/utils/utils.py
+@@ -136,8 +136,7 @@ def intersperse(lst, item):
+ 
+ 
+ def save_figure_to_numpy(fig):
+-    data = np.fromstring(fig.canvas.tostring_rgb(), dtype=np.uint8, sep="")
+-    data = data.reshape(fig.canvas.get_width_height()[::-1] + (3,))
++    data = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()  # tts-pl: numpy2/matplotlib3.10
+     return data
+ 
+ 

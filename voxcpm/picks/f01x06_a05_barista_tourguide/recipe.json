@@ -1,0 +1,73 @@
+{
+ "name": "f01x06_a05_barista_tourguide",
+ "saved": "2026-10-30",
+ "note": "Listener 30.10: sounds really good - timbre, no noise, intonation interesting.",
+ "generation": {
+  "model": "openbmb/VoxCPM2",
+  "mode": "continuation",
+  "cfg_value": 2.0,
+  "inference_timesteps": 10,
+  "retry_badcase": true,
+  "seeds": "clips/x<k>_*: 3000 + index of the sentence in clone_check.EXTRA_TEXTS (x01 = 3000 ... x12 = 3011)"
+ },
+ "voice": {
+  "kind": "E81 latent-statistics swap, pair f01x06, alpha 0.5",
+  "timbre_statistics_donor_T": {
+   "anchor": "f_scene_01__a2__c3.5__r0__rs2",
+   "lineage": [
+    {
+     "id": "f_scene_01__a2__c3.5__r0",
+     "prompt_id": "f_scene_01",
+     "description": "Cheerful young woman, warm smile in her voice, like a tour guide welcoming visitors on a sunny morning.",
+     "anchor": "a2",
+     "cfg": 3.5,
+     "steps": 10,
+     "seed": 394647,
+     "dur": 9.76,
+     "ms": 42756,
+     "device": "cpu"
+    },
+    {
+     "id": "f_scene_01__a2__c3.5__r0__rs2",
+     "prompt_id": "f_scene_01",
+     "description": "Cheerful young woman, warm smile in her voice, like a tour guide welcoming visitors on a sunny morning.",
+     "anchor": "a5",
+     "cfg": 2.0,
+     "steps": 10,
+     "seed": 701258,
+     "dur": 12.32,
+     "ms": 11436,
+     "device": "mps",
+     "parent": "f_scene_01__a2__c3.5__r0",
+     "cond": "cont"
+    }
+   ]
+  },
+  "frames_and_text_donor_P": {
+   "anchor": "f_scene_06__a5__c2.5__r4",
+   "lineage": [
+    {
+     "id": "f_scene_06__a5__c2.5__r4",
+     "prompt_id": "f_scene_06",
+     "description": "A friendly barista greeting a regular customer, warm, playful, sincere, with a lively sing-song lilt.",
+     "anchor": "a5",
+     "cfg": 2.5,
+     "steps": 10,
+     "seed": 611625,
+     "dur": 9.28,
+     "ms": 11119,
+     "device": "mps"
+    }
+   ],
+   "anchor_text": "Dzień dobry! Mam dla ciebie dobrą wiadomość. Wszystko jest już gotowe i możemy spokojnie ruszać dalej. Od czego chcesz zacząć? Przyjrzyjmy się temu razem, krok po kroku, bez pośpiechu."
+  },
+  "steps": [
+   "both anchor takes denoised with VoxCPM2's ZipEnhancer (iic/speech_zipenhancer_ans_multiloss_16k_base; 16 kHz mono, loudness -20 LUFS) -> sources/*_denoised.wav",
+   "each encoded with VoxCPM2's AudioVAE: tm._encode_wav(path, padding_mode='left') -> (frames x 4 x 64), flattened to (N x 64) latent rows",
+   "per-channel mean mu and standard deviation sd over the rows of T and of P",
+   "z = (z_P - mu_P) / sd_P * ((1 - a) * sd_P + a * sd_T) + (1 - a) * mu_P + a * mu_T, a = 0.5: P's latent trajectory with its channel statistics moved part of the way to T's (AdaIN)",
+   "prompt cache = {prompt_text: P's anchor text, audio_feat: z reshaped to (N/4 x 4 x 64), mode: continuation} -> prompt.pt"
+  ]
+ },
+ "clips_from": "samples/e77_voice_design/clone/e81_f01x06_a0.5"
+}

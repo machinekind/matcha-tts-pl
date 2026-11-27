@@ -1,0 +1,256 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>tts-pl voice lab</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--fg:#e6e8ee;--mut:#8b93a7;--acc:#7cc4ff;--ok:#6fd58c;--warn:#ffb86b;--bad:#ff7b7b;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font-size:14px}
+header{display:flex;align-items:baseline;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:16px;margin:0;font-weight:600}header a{color:var(--mut);font-size:12px;text-decoration:none}header a:hover{color:var(--fg)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;min-height:calc(100vh - 46px)}
+@media(max-width:900px){main{grid-template-columns:1fr}aside{border-left:0;border-top:1px solid var(--line)}}
+.col{padding:16px 20px;display:flex;flex-direction:column;gap:14px;min-width:0}
+aside{border-left:1px solid var(--line);background:var(--panel);padding:16px;display:flex;flex-direction:column;gap:10px}
+h2{font-size:12px;margin:0;color:var(--mut);font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+button{font:inherit;cursor:pointer;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--fg);padding:6px 11px}
+button:hover{border-color:#3a4150}button:disabled{opacity:.5;cursor:default}
+button.pri{background:var(--acc);border-color:var(--acc);color:#07121c;font-weight:600;padding:8px 16px}
+button.lnk{background:none;border:0;color:var(--mut);padding:2px 4px;font-size:12px}button.lnk:hover{color:var(--fg)}
+button.lnk.bad:hover{color:var(--bad)}
+select,textarea,input{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:7px}
+select,input{padding:5px 8px}textarea{width:100%;padding:8px 10px;line-height:1.5;resize:vertical}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hint{font-size:12px;color:var(--mut);line-height:1.5}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--mut);padding:8px 14px;font-weight:600}
+.tabs button.on{color:var(--fg);border-bottom-color:var(--acc)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:none;color:var(--mut);padding:6px 12px}.seg button.on{background:var(--acc);color:#07121c;font-weight:600}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mut);background:none;cursor:pointer}
+.chip:hover{color:var(--fg);border-color:#3a4150}
+.tag{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mut);white-space:nowrap;font-variant-numeric:tabular-nums}
+.tag.good{color:var(--ok);border-color:#2d5a3b}.tag.mid{color:var(--warn);border-color:#5a4a2d}.tag.low{color:var(--bad);border-color:#5a2d2d}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.card.busy{border-style:dashed;color:var(--mut)}
+.card audio{width:100%;height:34px}
+.card .t{font-size:13px;line-height:1.45}
+.card .m{font-size:12px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.frz{display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--line);padding-top:6px}
+.frz input{flex:1;min-width:120px}
+.voice{border:1px solid var(--line);border-radius:9px;padding:8px 10px;display:flex;flex-direction:column;gap:5px;cursor:pointer;background:var(--bg)}
+.voice.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.voice b{font-weight:600}.voice audio{width:100%;height:30px}
+.field{display:flex;flex-direction:column;gap:5px}
+.field>label{font-size:12px;color:var(--mut)}
+details summary{cursor:pointer;color:var(--mut);font-size:12px}
+#err{color:var(--bad);font-size:12px;white-space:pre-wrap}
+</style></head><body>
+<header><h1>tts-pl · voice lab</h1><span class="hint">VoxCPM2 · design a voice, freeze it, try it</span><span style="flex:1"></span><a href="/">← playground</a><a href="/studio">studio</a></header>
+<main>
+<section class="col">
+  <div class="tabs"><button id="tab-create" class="on">1 · Create a voice</button><button id="tab-try">2 · Try a voice</button></div>
+
+  <div id="pane-create" style="display:flex;flex-direction:column;gap:14px">
+    <div class="field"><label>Start from</label>
+      <div class="bar"><div class="seg" id="srcseg"><button data-v="design" class="on">Description</button><button data-v="reader">Training reader</button><button data-v="clip">Playground clip</button></div></div>
+    </div>
+    <div class="field" id="f-design"><label>Describe the voice (English works best)</label>
+      <textarea id="desc" rows="2"></textarea>
+      <div class="chips" id="descchips"></div>
+    </div>
+    <div class="field" id="f-reader" hidden><label>Reader (a clean training clip is the reference: this copies a real person’s voice, keep it for experiments)</label><select id="reader"></select></div>
+    <div class="field" id="f-clip" hidden><label>Reference clip from the playground history (e.g. an OpenVoice timbre hybrid: the best way to blend readers)</label><select id="clip"></select></div>
+    <div class="field"><label>Anchor sentence: every candidate says it; the frozen voice keeps its tone and pace (8–12 s works best)</label>
+      <textarea id="anchor" rows="2"></textarea></div>
+    <div class="bar">
+      <button class="pri" id="gen">Generate candidates</button>
+      <select id="count"><option>1</option><option selected>3</option><option>6</option><option>10</option></select>
+      <button id="stop" hidden>Stop after this one</button>
+      <span id="prog" class="hint"></span>
+      <span style="flex:1"></span>
+      <button class="lnk" id="clearc">clear candidates</button>
+    </div>
+    <details><summary>advanced</summary><div class="bar" style="margin-top:8px">
+      <label class="hint">guidance (cfg) <input id="cfg" type="number" step="0.1" min="1" max="4" value="2.0" style="width:64px"></label>
+      <label class="hint">diffusion steps <input id="steps" type="number" min="4" max="30" value="10" style="width:64px"></label>
+      <span class="hint">Each candidate is a random draw (seed shown). The same description never gives the same voice twice, so freeze the one you like.</span></div></details>
+    <div id="cands" class="grid"></div>
+  </div>
+
+  <div id="pane-try" hidden style="display:flex;flex-direction:column;gap:14px">
+    <div class="field"><label>Voice</label><div class="bar"><select id="tvoice"></select><span id="tvoiceinfo" class="hint"></span></div></div>
+    <div class="field"><label>Text: one line = one clip</label><textarea id="ttext" rows="5"></textarea></div>
+    <div class="field"><label>Style (optional; calm/slow steer well, “faster/cheerful” barely changes it and can occasionally derail a clip)</label>
+      <input id="tstyle" placeholder="e.g. speaking slowly and calmly">
+      <div class="chips" id="stylechips"></div></div>
+    <div class="bar">
+      <label class="hint">conditioning <select id="tcond"><option value="refcont">anchor + continuation (steadier, anchor’s pace)</option><option value="ref">reference only (freer, a bit faster)</option></select></label>
+      <label class="hint">seed <input id="tseed" placeholder="random" style="width:90px"></label>
+    </div>
+    <div class="bar">
+      <button class="pri" id="tgen">Generate</button><button id="tstop" hidden>Stop after this one</button><span id="tprog" class="hint"></span>
+      <span style="flex:1"></span><button class="lnk" id="cleart">clear takes</button>
+    </div>
+    <div class="hint">Any take can be frozen as a new voice, e.g. a calm take of your voice becomes “voice-calm” with the same timbre and that delivery built in.</div>
+    <div id="takes" class="grid"></div>
+  </div>
+  <div id="err"></div>
+</section>
+<aside>
+  <h2>Frozen voices</h2>
+  <div class="hint">Saved in voxcpm/voices/ (anchor clip + its latents). Click one to try it.</div>
+  <div id="voices" style="display:flex;flex-direction:column;gap:8px"></div>
+</aside>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const DESC_PRESETS = {
+  "calm male, 30s": "A calm man in his thirties with a warm, clear, mid-pitched voice, speaking Polish at a natural, moderate pace",
+  "bright female, 20s": "A young woman with a bright, friendly, clear voice, speaking Polish",
+  "deep narrator": "A mature man with a deep, resonant, velvety voice, like an audiobook narrator, speaking Polish slowly",
+  "soft female, 40s": "A woman in her forties with a soft, warm, reassuring voice, speaking Polish calmly",
+  "energetic male": "A young energetic man with a lively, crisp voice and a smile in his voice, speaking Polish",
+  "neutral assistant": "A clear, neutral, precise voice of a helpful assistant, gender-neutral, speaking Polish with perfect diction",
+  "husky female": "A woman with a low, slightly husky, confident voice, speaking Polish",
+};
+const STYLE_PRESETS = ["speaking slowly and calmly", "cheerful, with energy", "serious and formal, like a news anchor", "soft and gentle, almost whispering", "excited", "sad and quiet", "friendly and relaxed, conversational"];
+const ANCHOR = "Dzień dobry. Jestem asystentem, który pomaga w codziennych sprawach: przypominam o spotkaniach, odpowiadam na pytania i opowiadam, jaka będzie pogoda.";
+const TRY = ["Cześć! Jak się dzisiaj czujesz?", "Spotkanie zostało przełożone na przyszły czwartek, na godzinę dziesiątą rano.", "Dzięki za feedback, wrzuciłem poprawkę na GitHub i otworzyłem pull request.",
+  "Wiatr wiał od morza, niosąc zapach soli i wodorostów, a mewy krzyczały nad portem."].join("\n");
+
+// ---------- persistence of the form (clips and voices live on the server)
+const F = ["desc", "anchor", "count", "cfg", "steps", "reader", "clip", "ttext", "tstyle", "tcond", "tseed", "tvoice"];
+let S = {};
+try { S = JSON.parse(localStorage.getItem("voicelab") || "{}"); } catch (e) {}
+const save = () => { F.forEach(k => S[k] = $("#" + k).value); try { localStorage.setItem("voicelab", JSON.stringify(S)); } catch (e) {} };
+function restore() {
+  $("#desc").value = S.desc ?? DESC_PRESETS["calm male, 30s"]; $("#anchor").value = S.anchor ?? ANCHOR; $("#ttext").value = S.ttext ?? TRY;
+  for (const k of ["count", "cfg", "steps", "tstyle", "tcond", "tseed"]) if (S[k] != null) $("#" + k).value = S[k];
+  setSrc(S.src || "design"); setTab(S.tab || "create");
+}
+document.addEventListener("input", save); document.addEventListener("change", save);
+
+function setTab(t) { S.tab = t; for (const x of ["create", "try"]) { $("#tab-" + x).classList.toggle("on", x === t); $("#pane-" + x).hidden = x !== t; } save(); }
+$("#tab-create").onclick = () => setTab("create"); $("#tab-try").onclick = () => setTab("try");
+function setSrc(v) { S.src = v; document.querySelectorAll("#srcseg button").forEach(b => b.classList.toggle("on", b.dataset.v === v)); for (const x of ["design", "reader", "clip"]) $("#f-" + x).hidden = x !== v; save(); }
+document.querySelectorAll("#srcseg button").forEach(b => b.onclick = () => setSrc(b.dataset.v));
+for (const [k, v] of Object.entries(DESC_PRESETS)) { const c = document.createElement("button"); c.className = "chip"; c.textContent = k; c.onclick = () => { $("#desc").value = v; save(); }; $("#descchips").append(c); }
+for (const v of STYLE_PRESETS) { const c = document.createElement("button"); c.className = "chip"; c.textContent = v; c.onclick = () => { $("#tstyle").value = v; save(); }; $("#stylechips").append(c); }
+{ const c = document.createElement("button"); c.className = "chip"; c.textContent = "none"; c.onclick = () => { $("#tstyle").value = ""; save(); }; $("#stylechips").append(c); }
+
+// ---------- helpers
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const mosTag = m => m == null ? "" : `<span class="tag ${m >= 3.5 ? "good" : m >= 3.1 ? "mid" : "low"}" title="predicted MOS (UTMOS)">UTMOS ${m.toFixed(2)}</span>`;
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  if (!r.ok) throw new Error(await r.text() || r.statusText);
+  return r.json();
+}
+const showErr = e => { $("#err").textContent = e ? String(e.message || e) : ""; };
+const slug = s => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "voice";
+
+// ---------- cards
+function card(e, container) {
+  const d = document.createElement("div"); d.className = "card"; d.dataset.id = e.id;
+  const who = e.source === "design" ? esc(e.description) : e.source === "voice" ? `voice <b>${esc(e.voice)}</b>${e.cond === "ref" ? " · reference only" : ""}` : e.source === "reader" ? `clone of ${esc(e.reader)}` : `clone of clip “${esc((e.clip || {}).text || "").slice(0, 60)}”`;
+  d.innerHTML = `<div class="bar">${mosTag(e.utmos)}<span class="tag">${e.dur}s</span><span class="tag" title="random seed of this draw">seed ${e.seed}</span>${e.style ? `<span class="tag">style: ${esc(e.style)}</span>` : ""}<span style="flex:1"></span><button class="lnk bad" data-a="hide" title="remove from the list">✕</button></div>
+    <audio controls preload="none" src="/lab/${e.file}"></audio>
+    <div class="t">${esc(e.text)}</div><div class="m">${who} · ${e.t || ""}</div>
+    <div class="frz"><input placeholder="name, e.g. ${e.kind === "try" && e.voice ? esc(e.voice + "-calm") : "warm-male-1"}"><button data-a="freeze">❄ Freeze as voice</button></div>`;
+  d.querySelector('[data-a="hide"]').onclick = async () => { await api("/api/lab/hide", { ids: [e.id] }); d.remove(); };
+  const inp = d.querySelector(".frz input");
+  inp.value = e.kind === "try" && e.voice ? `${e.voice}-${slug(e.style).split("-")[0] || "take"}` : "";
+  d.querySelector('[data-a="freeze"]').onclick = async ev => {
+    const name = slug(inp.value || inp.placeholder.replace(/^name, e\.g\. /, ""));
+    ev.target.disabled = true; ev.target.textContent = "freezing…"; showErr();
+    try {
+      await api("/api/lab/freeze", { name, file: e.file, text: e.text, description: e.description || (VOICES.find(v => v.name === e.voice) || {}).description, style: e.style,
+        source: e.source, reader: e.reader, from_voice: e.voice, seed: e.seed, utmos: e.utmos });
+      ev.target.textContent = `❄ frozen as ${name}`; await loadVoices(name);
+    } catch (err) { showErr(err); ev.target.disabled = false; ev.target.textContent = "❄ Freeze as voice"; }
+  };
+  container.prepend(d);
+  return d;
+}
+
+// ---------- generation queue (the worker does one clip at a time)
+let stopReq = false;
+async function run(jobs, container, prog, genBtn, stopBtn) {
+  stopReq = false; genBtn.disabled = true; stopBtn.hidden = false; showErr();
+  for (let i = 0; i < jobs.length && !stopReq; i++) {
+    prog.textContent = `${i + 1} / ${jobs.length}` + (i === 0 ? " · the first clip after a restart also loads the model (~20 s)" : "");
+    const ph = document.createElement("div"); ph.className = "card busy"; ph.textContent = "generating… " + jobs[i].text.slice(0, 80); container.prepend(ph);
+    try { const e = await api("/api/lab/generate", jobs[i]); ph.remove(); card(e, container); }
+    catch (err) { ph.remove(); showErr(err); break; }
+  }
+  prog.textContent = ""; genBtn.disabled = false; stopBtn.hidden = true;
+}
+const adv = () => ({ cfg: +$("#cfg").value || 2, steps: +$("#steps").value || 10 });
+$("#gen").onclick = () => {
+  const src = S.src || "design", text = $("#anchor").value.trim();
+  if (!text) return showErr("write an anchor sentence");
+  const base = { kind: "cand", source: src, text, ...adv() };
+  if (src === "design") base.description = $("#desc").value.trim();
+  if (src === "reader") base.reader = $("#reader").value;
+  if (src === "clip") { const c = CLIPS[+$("#clip").value]; if (!c) return showErr("no playground clips yet"); base.clip = { file: c.file, text: c.text }; }
+  run(Array.from({ length: +$("#count").value }, () => ({ ...base })), $("#cands"), $("#prog"), $("#gen"), $("#stop"));
+};
+$("#tgen").onclick = () => {
+  const voice = $("#tvoice").value; if (!voice) return showErr("freeze a voice first (tab 1)");
+  const seed = $("#tseed").value.trim();
+  const lines = $("#ttext").value.split("\n").map(s => s.trim()).filter(Boolean);
+  run(lines.map(text => ({ kind: "try", source: "voice", voice, text, style: $("#tstyle").value.trim(), cond: $("#tcond").value, seed: seed || null, ...adv() })), $("#takes"), $("#tprog"), $("#tgen"), $("#tstop"));
+};
+$("#stop").onclick = $("#tstop").onclick = () => { stopReq = true; };
+async function clearKind(kind, box) { const ids = [...box.children].map(c => c.dataset.id).filter(Boolean); if (ids.length) await api("/api/lab/hide", { ids }); box.innerHTML = ""; }
+$("#clearc").onclick = () => clearKind("cand", $("#cands")); $("#cleart").onclick = () => clearKind("try", $("#takes"));
+
+// ---------- voices
+let VOICES = [];
+async function loadVoices(select) {
+  VOICES = await api("/api/lab/voices");
+  const cur = select || $("#tvoice").value || S.tvoice;
+  $("#tvoice").innerHTML = VOICES.map(v => `<option value="${esc(v.name)}">${esc(v.label || v.name)}</option>`).join("") || `<option value="">(no frozen voices yet)</option>`;
+  if (VOICES.some(v => v.name === cur)) $("#tvoice").value = cur;
+  const box = $("#voices"); box.innerHTML = "";
+  if (!VOICES.length) box.innerHTML = `<div class="hint">None yet: generate candidates and press ❄ on the one you like.</div>`;
+  for (const v of VOICES) {
+    const d = document.createElement("div"); d.className = "voice" + (v.name === $("#tvoice").value ? " on" : "");
+    d.innerHTML = `<div class="bar"><b>${esc(v.label || v.name)}</b>${mosTag(v.utmos)}<span style="flex:1"></span><button class="lnk bad" title="move to voxcpm/voices/_deleted">delete</button></div>
+      <div class="hint">${esc(v.style ? `${v.from_voice || ""} + style “${v.style}”` : v.description || (v.reader ? "clone of " + v.reader : v.source || ""))}</div>
+      <audio controls preload="none" src="/lab/voice/${esc(v.name)}.wav"></audio><div class="hint">${esc(v.created || "")}</div>`;
+    d.onclick = ev => { if (ev.target.closest("button,audio")) return; $("#tvoice").value = v.name; save(); markVoice(); setTab("try"); };
+    const del = d.querySelector("button");
+    del.onclick = async () => {
+      if (del.dataset.armed) { await api("/api/lab/voice_delete", { name: v.name }); loadVoices(); }
+      else { del.dataset.armed = 1; del.textContent = "confirm delete"; setTimeout(() => { delete del.dataset.armed; del.textContent = "delete"; }, 3000); }
+    };
+    box.append(d);
+  }
+  markVoice();
+}
+function markVoice() {
+  const n = $("#tvoice").value, v = VOICES.find(x => x.name === n);
+  document.querySelectorAll(".voice").forEach(d => d.classList.toggle("on", d.querySelector("b").textContent === n));
+  $("#tvoiceinfo").textContent = v ? (v.style ? `${v.from_voice} + “${v.style}”` : v.description || v.reader || "") : "";
+}
+$("#tvoice").addEventListener("change", markVoice);
+
+// ---------- sources and history
+let CLIPS = [];
+async function init() {
+  restore();
+  try {
+    const f = await api("/api/features"); if (!f.voxcpm) showErr("VoxCPM is not installed: run voxcpm/setup.sh");
+    const readers = await api("/api/vc_speakers").catch(() => []);
+    $("#reader").innerHTML = readers.map(r => `<option>${esc(r.name)}</option>`).join(""); if (S.reader) $("#reader").value = S.reader;
+    const c = await api("/api/clips?limit=60").catch(() => ({ rows: [] }));
+    CLIPS = (c.rows || []).slice().reverse();
+    $("#clip").innerHTML = CLIPS.map((x, i) => `<option value="${i}">${esc((x.vocoder && /OpenVoice/.test(x.vocoder) ? "[timbre] " : "") + (x.text || "").slice(0, 70))}</option>`).join("") || `<option value="">(no playground clips)</option>`;
+    if (S.clip) $("#clip").value = S.clip;
+    await loadVoices();
+    for (const e of await api("/api/lab/log")) card(e, e.kind === "try" ? $("#takes") : $("#cands"));
+  } catch (e) { showErr(e); }
+}
+init();
+</script></body></html>

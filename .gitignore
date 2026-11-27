@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv*/
+voxcpm/.venv/
+voxcpm/models/
+Matcha-TTS/
+hifi-gan/
+runs*/
+data*/**/*.wav
+*.wav
+*.ckpt
+*.onnx
+*.pt
+.env
+.DS_Store
