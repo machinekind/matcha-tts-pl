@@ -12,8 +12,8 @@ dropped are left out unless they explain a choice. Paths are relative to this re
 | [Matcha-TTS-PL-Pretrain](https://huggingface.co/machinekind/Matcha-TTS-PL-Pretrain) | the base model, trained on audiobook readers | 8 real readers (for fine-tuning only) |
 | **v1** | | |
 | [polish-synthetic-speech-voxcpm2](https://huggingface.co/datasets/machinekind/polish-synthetic-speech-voxcpm2) | synthetic training speech, informative text set, 60 h | male_voxcpm_1, female_voxcpm_1, male_voxcpm_2, female_voxcpm_2 |
-| [Matcha-TTS-PL](https://huggingface.co/machinekind/Matcha-TTS-PL) | one small model per voice, for GPU / desktop / browser | the four above + female_voxcpm_3, male_voxcpm_3 |
-| [Matcha-TTS-PL-Edge](https://huggingface.co/machinekind/Matcha-TTS-PL-Edge) | the same voices for small CPUs: int8, streaming | male_voxcpm_2, female_voxcpm_2, female_voxcpm_3, male_voxcpm_3 |
+| [Matcha-TTS-PL](https://huggingface.co/machinekind/Matcha-TTS-PL) | one small model per voice, for GPU / desktop / browser | the four above + male_voxcpm_3, male_voxcpm_4 |
+| [Matcha-TTS-PL-Edge](https://huggingface.co/machinekind/Matcha-TTS-PL-Edge) | the same voices for small CPUs: int8, streaming | male_voxcpm_2, female_voxcpm_2, male_voxcpm_3, male_voxcpm_4 |
 | [Space matcha-tts-pl](https://huggingface.co/spaces/machinekind/matcha-tts-pl) | browser demo of both v1 model repos | all v1 voices |
 | **v2** | | |
 | [polish-synthetic-speech-voxcpm2-v2](https://huggingface.co/datasets/machinekind/polish-synthetic-speech-voxcpm2-v2) | synthetic training speech, conversational text set, 23 h | male_voxcpm_2, female_voxcpm_2 |
@@ -149,7 +149,7 @@ The final set is the `text` column of the v2 dataset.
 
 ### 4.3 Designed voice
 
-**Voice Lab** (the recipe of all published synthetic voices except female_voxcpm_3):
+**Voice Lab** (the recipe of all published synthetic voices except male_voxcpm_4):
 
 1. Input: `"(" + description + ")" + anchor sentence`, cfg 2.0, 10 steps, many seeds per description.
    Anchor sentence: *"Dzień dobry. Jestem asystentem, który pomaga w codziennych sprawach: przypominam o spotkaniach,
@@ -161,7 +161,7 @@ The final set is the `text` column of the v2 dataset.
 Tools: `scripts/voicelab.html` + `voxcpm/server.py` (one at a time), `voxcpm/vq/voicelab_batch.py` (a batch on a GPU).
 The frozen voices of the dataset voices are in each dataset's `voices/` folder.
 
-**Latent-statistics mix** (female_voxcpm_3 only): two designed voices are combined. Voice P gives the speech frames
+**Latent-statistics mix** (male_voxcpm_4 only): two designed voices are combined. Voice P gives the speech frames
 (melody and identity), voice T gives the per-channel statistics of VoxCPM2's audio latents (mean and spread), moved
 halfway (α 0.5). The anchors are denoised first with ZipEnhancer. The result keeps P's identity and sounds cleaner.
 Recipe: `voxcpm/picks/f01x06_a05_barista_tourguide/recipe.json`; code `voxcpm/vq/swap.py`. This voice is used in
@@ -187,7 +187,7 @@ it read.
 
 Two rules produced published data.
 
-**A. First passing take** (all voices except female_voxcpm_3). Read a text, gate it; if it fails, read it again with a
+**A. First passing take** (all voices except male_voxcpm_4). Read a text, gate it; if it fails, read it again with a
 new seed; keep the first take that passes, at most 3 takes. For male_voxcpm_3 two changes: no pitch check (it rejected
 the most natural takes), and a **per-voice UTMOS threshold** = the median UTMOS of the voice's first takes minus 0.25,
 rounded down to 0.1 and kept within 2.8–3.2. Some voices are rated lower by UTMOS as a whole; a fixed 3.2 would throw
@@ -195,7 +195,7 @@ away most of their data. For male_voxcpm_3 this gave 3.0.
 Code: `voxcpm/datagen.py` + `voxcpm/datacheck.py` (one take at a time); `voxcpm/vq/gen_batch.py` + `voxcpm/vq/gate_ds.py`
 + `voxcpm/vq/select_v2.py` (batched, male_voxcpm_3); `moss/datagen_gpu.py` + `moss/datacheck_gpu.py` (batched, v2).
 
-**B. Melody-closest take** (female_voxcpm_3). Read every text 8 times, then for each text:
+**B. Melody-closest take** (male_voxcpm_4). Read every text 8 times, then for each text:
 
 1. keep the takes that pass the gate (without the pitch check, UTMOS ≥ 2.9);
 2. prefer takes with the right **sentence ending** (`voxcpm/vq/ending.py`): yes/no questions rise 3–14 st;
@@ -210,14 +210,15 @@ melody than UTMOS. Code: `voxcpm/vq/gen_batch.py` → `gate_ds.py` → `select_d
 ### 4.6 Student fine-tune
 
 Matcha is fine-tuned from the base model's target checkpoint with one new speaker row (row 20), initialised from the
-closest real reader (Faszczewska for the female voices, Masiak for the male ones, Sasak for male_voxcpm_1). The start
+closest real reader (Faszczewska for the female voices and for male_voxcpm_4, which was designed from female
+descriptions; Masiak for the other male ones; Sasak for male_voxcpm_1). The start
 checkpoint is the base target checkpoint with its speaker table grown from 20 to 21 rows.
 
 - data export: `voxcpm/export_matcha.py`: 22.05 kHz, the best take per text, style token from the clip's pitch range ×
   tempo within the voice, English words in braces for the mixed phonemiser, 2 % validation split by text id;
 - **v1**: **7,500 steps**, batch 32 × 2, lr 5e-5, bf16, 18 style tokens, mixed Polish/English cleaner; about 1 h on one
   data-centre GPU. Quality stops improving after about 5,000 steps. Code: `scripts/run_vast_voices.sh` (the four
-  dataset voices), `scripts/night/train_voice.sh` (female_voxcpm_3, male_voxcpm_3).
+  dataset voices), `scripts/night/train_voice.sh` (male_voxcpm_3, male_voxcpm_4).
 - **v2**: the same start checkpoint and settings, but **20,000 steps** on text set B, effective batch 64 (16 × 2 GPUs ×
   accumulate 2), about 2 h on 2 GPUs. Code: `moss/run_train_v4.sh`.
 
@@ -243,7 +244,7 @@ conditioned on the encoder's features) learns to draw log-durations. 20,000 step
 | variant | start | lr | steps | used by |
 |---|---|---|---|---|
 | large V1 | universal V1 | 2e-5 | 15 k (male_voxcpm_2 v1: 5 k; v2: 12.5 k) | Matcha-TTS-PL (four dataset voices), Matcha-TTS-PL-v2 |
-| small V2 | official VCTK V2 + universal V1 discriminators | 1e-4 | 70 k (female_voxcpm_3, male_voxcpm_3: 50 k) | Matcha-TTS-PL-Edge; female_voxcpm_3 and male_voxcpm_3 in both v1 repos |
+| small V2 | official VCTK V2 + universal V1 discriminators | 1e-4 | 70 k (male_voxcpm_3, male_voxcpm_4: 50 k) | Matcha-TTS-PL-Edge; male_voxcpm_3 and male_voxcpm_4 in both v1 repos |
 | small V2, v2 | the voice's v1 Edge V2 (70 k) | 5e-5 | + 20 k | Matcha-TTS-PL-Edge-v2 |
 
 Code for v2: `moss/run_voc_v4.sh`, choice of checkpoint `moss/pick_voc_v2.py`.
@@ -256,7 +257,7 @@ trained on mels at the correct level (`gen_mels_tf.py --stats data`), and its ch
 ### 4.9 Packaging
 
 - **Model repos** (Matcha-TTS-PL, -v2): acoustic model + vocoder in **one ONNX graph** with 2 or 4 ODE steps; the voice
-  is an input vector (speaker row + style). `scripts/export_matcha_onnx_emb.py`; female_voxcpm_3 / male_voxcpm_3
+  is an input vector (speaker row + style). `scripts/export_matcha_onnx_emb.py`; male_voxcpm_3 / male_voxcpm_4
   `scripts/release/stage_v3.py`; v2 (stochastic and deterministic graphs) `moss/build_model_v2.py`.
 - **Edge repos**: graphs **split** into text encoder, decoder and vocoder, so the decoder and vocoder can run on chunks
   (**streaming**: 43-frame chunks, 16 frames of decoder context, 12 of vocoder context; first audio in about 80 ms on one
@@ -282,8 +283,8 @@ test** compares the final pitch slope of 8 questions (4 question-word, 4 yes/no;
 | female_voxcpm_1 | v1 | Voice Lab: "Female, teenager, energetic, optimistic, confident…" | A | A, 3 takes, relative pitch gate | ≈ 15 h | 7.5 k | det. | V1, 15 k; 90 Hz high-pass |
 | male_voxcpm_2 | v1 | Voice Lab: "Voice of a dog, fast, energetic, crazy, mid/high pitch." | A | A, 3 takes | ≈ 15 h | 7.5 k | det. | V1, 5 k; Edge V2, 70 k |
 | female_voxcpm_2 | v1 | Voice Lab: same description as female_voxcpm_1, another seed | A | A, 3 takes | ≈ 15 h | 7.5 k | det. | V1, 15 k; Edge V2, 70 k |
-| female_voxcpm_3 | v1 | latent-statistics mix: a barista voice (P) moved halfway to a tour-guide voice (T) | A, male_voxcpm_2's texts | B, 8 takes, UTMOS ≥ 2.9 | ≈ 13 h | 7.5 k | det. | V2, 50 k (both repos) |
 | male_voxcpm_3 | v1 | Voice Lab, 6 male descriptions × 12 seeds: "Male, in his twenties… mid/low-pitch timbre" | A, male_voxcpm_2's texts | A, 3 takes, no pitch check, UTMOS ≥ 3.0 | ≈ 14 h | 7.5 k | det. | V2, 50 k (both repos) |
+| male_voxcpm_4 | v1 | latent-statistics mix: a barista voice (P) moved halfway to a tour-guide voice (T) | A, male_voxcpm_2's texts | B, 8 takes, UTMOS ≥ 2.9 | ≈ 13 h | 7.5 k | det. | V2, 50 k (both repos) |
 | male_voxcpm_2 | v2 | the v1 voice, cfg 2.5 | B | A, 3 takes | 11.1 h | 20 k | stoch. + det. | V1, 12.5 k; Edge V2, + 20 k |
 | female_voxcpm_2 | v2 | the v1 voice, cfg 2.5 | B, feminine variants | A, 3 takes | 11.6 h | 20 k | stoch. + det. | V1, 12.5 k; Edge V2, + 20 k |
 
@@ -292,11 +293,12 @@ Notes:
 - **male_voxcpm_1** was the first voice, trained on the first version of text set A (before the question round and
   the gender mix). Its published dataset subset is the full later set.
 - **female_voxcpm_1** copied strong *p* pops from its anchor clip; its output is high-passed at 90 Hz.
-- **female_voxcpm_3**: the barista design is "A friendly barista greeting a regular customer, warm, playful, sincere,
+- **male_voxcpm_4** was designed from two female voice descriptions, but its voice is male (it was published as
+  female_voxcpm_3 until 27 November 2026). The barista design is "A friendly barista greeting a regular customer, warm, playful, sincere,
   with a lively sing-song lilt." (cfg 2.5); the tour guide is "Cheerful young woman, warm smile in her voice, like a
   tour guide welcoming visitors on a sunny morning." Both used a calmer anchor sentence (*"Dzień dobry! Mam dla ciebie
   dobrą wiadomość… krok po kroku, bez pośpiechu."*).
-- **female_voxcpm_3, male_voxcpm_3** read all male_voxcpm_2 texts of the v1 dataset (train + validation, 8,015). Their
+- **male_voxcpm_3, male_voxcpm_4** read all male_voxcpm_2 texts of the v1 dataset (train + validation, 8,015). Their
   audio is not in a public dataset.
 
 ## 6. Results
@@ -310,8 +312,8 @@ streamed).
 | female_voxcpm_1 | v1 | 3.82 | 3.27 | 2.0 % | 0.84 | 6/8 | — |
 | male_voxcpm_2 | v1 | 3.87 | 3.59 | 0.7 % | 0.85 | 7/8 | 3.46 |
 | female_voxcpm_2 | v1 | 3.69 | 3.39 | 0.7 % | 0.91 | 6/8 | 3.45 |
-| female_voxcpm_3 | v1 | 3.21 | 2.98 | 4.7 % | 0.90 | 6/8 | 3.04 |
 | male_voxcpm_3 | v1 | 3.38 | 3.25 | 3.4 % | 0.89 | 5/8 | 3.21 |
+| male_voxcpm_4 | v1 | 3.21 | 2.98 | 4.7 % | 0.90 | 6/8 | 3.04 |
 | male_voxcpm_2 | v2, stochastic | — | 3.65 | 2.7 % | 0.86 | — | — |
 | female_voxcpm_2 | v2, stochastic | — | 3.63 | 4.0 % | 0.91 | — | — |
 
@@ -321,9 +323,9 @@ On 92 held-out conversational texts, male_voxcpm_2 v2 with stochastic durations 
 (UTMOS22 3.66 vs 3.59, UTMOSv2 3.00 vs 2.87) and has a wider pitch range and more varied tempo; stochastic and
 deterministic durations are equal in UTMOS, and what changes is the rhythm.
 
-female_voxcpm_3 and male_voxcpm_3 have lower UTMOS mostly because their teacher voices do (3.2–3.4 vs 3.7–3.9): they were
+male_voxcpm_3 and male_voxcpm_4 have lower UTMOS mostly because their teacher voices do (3.2–3.4 vs 3.7–3.9): they were
 chosen by ear for liveliness, and UTMOS prefers calmer speech. The student loses 0.1–0.3 UTMOS to its teacher in every
-voice. For female_voxcpm_3 the "questions" column counts agreement with a teacher that often reads yes/no questions
+voice. For male_voxcpm_4 the "questions" column counts agreement with a teacher that often reads yes/no questions
 falling; its student, trained on takes selected for correct endings, makes two of them rise.
 
 ## 7. Reproducing
@@ -403,5 +405,5 @@ python moss/build_model_v2.py && python moss/build_edge_v4.py --release && pytho
 - The large V1 vocoders of the four v1 dataset voices depend on the too-quiet mel level of their checkpoints (4.8); use
   each checkpoint with its own vocoder.
 - The reader references for selection B were rendered with style token 7 (a question token) instead of the neutral 8.
-- female_voxcpm_3 and male_voxcpm_3 exist only in v1; v2 versions need their data regenerated on text set B.
+- male_voxcpm_3 and male_voxcpm_4 exist only in v1; v2 versions need their data regenerated on text set B.
 - UTMOS is a weak judge of melody and of vocoder artefacts; every voice was accepted by listening.

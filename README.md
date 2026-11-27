@@ -31,7 +31,7 @@ and rebuilding the published ones.
 | `voxcpm/` | the teacher: text set, voice design (`server.py`), data generation and quality gate, export to Matcha format |
 | `voxcpm/vq/` | batched GPU versions: voice lab, generation, gate, take selection (first passing / melody-closest), latent-statistics voice mix |
 | `scripts/` | base model (ingest, filtering, training), vocoder fine-tune, ONNX export, Edge build and runtime (`scripts/edge/`), stochastic duration model |
-| `scripts/night/`, `scripts/release/` | drivers and release staging for female_voxcpm_3 and male_voxcpm_3 |
+| `scripts/night/`, `scripts/release/` | drivers and release staging for male_voxcpm_3 and male_voxcpm_4 |
 | `moss/` | the v2 line: conversational texts (`texts_v4/`), GPU generation and gate, training, stochastic durations, vocoders, v2 release builders |
 | `data_v3/assistant_texts/` | specs given to Claude for the assistant texts of set A |
 | `samples/sentences_fav2_eval.txt` | the 12 held-out evaluation sentences |

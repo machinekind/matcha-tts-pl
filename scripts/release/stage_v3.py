@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Stage the two new voices for the public repos (only new or changed files; nothing is uploaded here):
-  female_voxcpm_3 = f01x06_a05 (E93, closest-reader data), male_voxcpm_3 = d2_s09 (E94 Voice Lab + E95 published v2 recipe)
+  male_voxcpm_4 = f01x06_a05 (E93, closest-reader data), male_voxcpm_3 = d2_s09 (E94 Voice Lab + E95 published v2 recipe)
 Sources: the Edge builds of 18.11 (export_new/night_20261118/edge/<src>/, built by build_edge_voice.py from step 7499 + the voice's
 small HiFi-GAN V2). Both repos get the level-fixed Matcha checkpoint (mel statistics of the data): the small vocoder was trained on
 mels at that level (gen_mels_tf.py --stats data), so checkpoint and vocoder belong together.
@@ -38,7 +38,7 @@ S = [l.strip() for l in open(MAIN / "samples/sentences_fav2_eval.txt", encoding=
 BARISTA = "A friendly barista greeting a regular customer, warm, playful, sincere, with a lively sing-song lilt."
 GUIDE = "Cheerful young woman, warm smile in her voice, like a tour guide welcoming visitors on a sunny morning."
 NEW = {  # new name -> source build, gender, description, anchor (speaker-similarity reference)
-    "female_voxcpm_3": ("f01x06_cr", "female", f"{BARISTA} Latent channel statistics moved halfway toward: {GUIDE}",
+    "male_voxcpm_4": ("f01x06_cr", "male", f"{BARISTA} Latent channel statistics moved halfway toward: {GUIDE}",
                         REPO / "voxcpm/picks/f01x06_a05_barista_tourguide/anchor.wav"),
     "male_voxcpm_3": ("d2_s09", "male", "Male, in his twenties, energetic, optimistic, confident, ready to help, speaks crisp Polish, mid/low-pitch timbre, mid/fast tempo.",
                       REPO / "voxcpm/picks/voicelab_male/d2_s09.wav"),
